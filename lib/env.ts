@@ -16,11 +16,14 @@ const envSchema = z.object({
       "MONGODB_URI must be a valid MongoDB connection string",
     ),
   MONGODB_DB: z.string().min(1, "MONGODB_DB is required"),
+  // Optional: HBase REST gateway used by the Batch Analytics page only.
+  HBASE_REST_URL: z.string().url().default("http://127.0.0.1:8085"),
 });
 
 const parsed = envSchema.safeParse({
   MONGODB_URI: process.env.MONGODB_URI,
   MONGODB_DB: process.env.MONGODB_DB,
+  HBASE_REST_URL: process.env.HBASE_REST_URL || undefined,
 });
 
 if (!parsed.success) {

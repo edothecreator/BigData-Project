@@ -11,6 +11,7 @@ import {
   Sparkles,
   TrendingUp,
   Gauge,
+  Workflow,
 } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
@@ -34,6 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Review Explorer", icon: MessagesSquare, href: "/reviews" },
   { label: "Market Insights", icon: TrendingUp, href: "/insights" },
   { label: "Query Performance Lab", icon: Gauge, href: "/performance" },
+  { label: "Batch Analytics", icon: Workflow, href: "/batch" },
 ];
 
 function isActive(pathname: string, href?: string): boolean {
