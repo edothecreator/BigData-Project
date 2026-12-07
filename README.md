@@ -361,6 +361,35 @@ APIs: `GET /api/performance` (Zod-validated, `.strict()`, scenario allowlist),
 `{ "index": "<allowlisted id>" }` (JSON content type + same-origin required).
 There is no authentication on these endpoints; they are meant for local use.
 
+## Batch Analytics (Hadoop + HBase)
+
+The `/batch` page reads a batch layer that sits next to MongoDB:
+
+```
+MongoDB -> HDFS -> MapReduce -> HBase -> /batch page
+```
+
+The job computes review activity per business per year (count, stars sum,
+useful sum) plus a global year x stars count. The Next.js app only reads the
+results, server-side, through the HBase REST gateway with plain `fetch`
+(no HBase client library). Review text and user ids are not part of the
+pipeline and are never returned.
+
+- Config: optional `HBASE_REST_URL` (server-only, default
+  `http://127.0.0.1:8085`). If HBase is down, only `/batch` shows an
+  "HBase not running" state; every other page keeps working.
+- APIs: `GET /api/batch/status` (HBase reachability, tables, last
+  `pipeline_meta`), `GET /api/batch/business/[businessId]` (per-year stats from
+  HBase, the same numbers aggregated live from MongoDB, both latencies and a
+  comparison), `GET /api/batch/global` (star distribution per year from HBase).
+- Sample runs: when the last pipeline run used `-Limit N`, the comparison shows a
+  note that totals can differ from MongoDB by design.
+- Run the pipeline from the repository root:
+  `powershell bigdata/scripts/run-pipeline.ps1`.
+- Ownership: web side (`lib/batch`, `app/api/batch`, `app/batch`,
+  `components/batch`, `hooks/use-batch-*.ts`) is the project owner's. The
+  `bigdata/` folders belong to the infra, export, MapReduce and HBase owners.
+
 ## Status — all milestones complete
 
 Every sidebar feature is functional: Overview, Business Explorer,
