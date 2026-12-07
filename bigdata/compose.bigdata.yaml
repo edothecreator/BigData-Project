@@ -1,0 +1,124 @@
+# ReviewScope Big Data stack: single-node Hadoop (HDFS + YARN) and HBase.
+# Start with bigdata/scripts/up.ps1 (run from the repo root).
+name: reviewscope-bigdata
+
+x-hadoop: &hadoop
+  image: reviewscope/hadoop:3.3.6
+  build:
+    context: ./docker/hadoop
+  restart: unless-stopped
+  networks: [reviewscope-bigdata]
+
+services:
+  rs-namenode:
+    <<: *hadoop
+    container_name: rs-namenode
+    hostname: rs-namenode
+    command: ["/usr/local/bin/entrypoint-namenode.sh"]
+    entrypoint: []
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - hdfs-namenode:/data/hadoop/nn
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get | grep -q OFF && hdfs dfs -test -d /reviewscope/output"]
+      interval: 10s
+      timeout: 30s
+      retries: 18
+      start_period: 40s
+
+  rs-datanode:
+    <<: *hadoop
+    container_name: rs-datanode
+    hostname: rs-datanode
+    command: ["hdfs", "datanode"]
+    entrypoint: []
+    depends_on:
+      rs-namenode:
+        condition: service_started
+    volumes:
+      - hdfs-datanode:/data/hadoop/dn
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9864'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  rs-resourcemanager:
+    <<: *hadoop
+    container_name: rs-resourcemanager
+    hostname: rs-resourcemanager
+    command: ["yarn", "resourcemanager"]
+    entrypoint: []
+    ports:
+      - "8088:8088"
+    depends_on:
+      rs-namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8088'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+
+  rs-nodemanager:
+    <<: *hadoop
+    container_name: rs-nodemanager
+    hostname: rs-nodemanager
+    command: ["yarn", "nodemanager"]
+    entrypoint: []
+    depends_on:
+      rs-resourcemanager:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - yarn-nodemanager:/data/hadoop/nm
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8042'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+
+
+  rs-hbase:
+    # Standalone HBase 2.1.3 (master, regionserver, ZooKeeper) with the REST server on 8080.
+    # Pinned third-party image; it is already small and needs no download during a build.
+    image: harisekhon/hbase:2.1
+    container_name: rs-hbase
+    hostname: rs-hbase
+    restart: unless-stopped
+    networks: [reviewscope-bigdata]
+    ports:
+      - "16010:16010"
+      - "8085:8080"
+    # HBase shuts down cleanly on SIGTERM; give it time so memstores are flushed.
+    stop_grace_period: 60s
+    volumes:
+      - hbase-data:/hbase-data
+      # ZooKeeper state must survive with the data, or hbase:meta is never reassigned after a restart.
+      - hbase-zookeeper:/tmp/hbase-root/zookeeper
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/version/cluster"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 40s
+
+
+networks:
+  reviewscope-bigdata:
+    name: reviewscope-bigdata
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+  yarn-nodemanager:
+  hbase-data:
+  hbase-zookeeper:
