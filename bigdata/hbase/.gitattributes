@@ -1,0 +1,4 @@
+# Files copied into Linux containers must keep LF endings on Windows checkouts.
+*.sh text eol=lf
+*.py text eol=lf
+*.rb text eol=lf
