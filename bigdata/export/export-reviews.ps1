@@ -58,7 +58,7 @@ foreach ($chunk in $chunks) {
     if ($LASTEXITCODE -ne 0) { throw "Could not copy $($chunk.Name) into rs-namenode." }
 }
 if ($chunks.Count -gt 0) {
-    & docker exec rs-namenode hdfs dfs -put -f "$containerTemp/part-*.tsv" $hdfsDir
+    & docker exec rs-namenode sh -lc "hdfs dfs -put -f '$containerTemp'/part-*.tsv '$hdfsDir'"
     if ($LASTEXITCODE -ne 0) { throw 'Could not load the exported chunks into HDFS.' }
 }
 
