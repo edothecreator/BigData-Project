@@ -71,7 +71,7 @@ if ($lineCount -ne $expectedRows) {
 
 & docker exec rs-namenode sh -lc "rm -f '$containerTemp'/part-*.tsv"
 if ($LASTEXITCODE -ne 0) { throw 'HDFS input was verified, but temporary container files could not be removed.' }
-Remove-Item -LiteralPath $outputDir -Filter 'part-*.tsv' -Force
+$chunks | Remove-Item -Force
 $timer.Stop()
 $seconds = [math]::Round($timer.Elapsed.TotalSeconds, 3)
 Write-Output "Loaded $lineCount rows into HDFS at $hdfsDir. Skipped rows: $($exportResult.skipped | ConvertTo-Json -Compress)."
