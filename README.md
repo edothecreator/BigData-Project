@@ -363,35 +363,117 @@ There is no authentication on these endpoints; they are meant for local use.
 
 ## Batch Analytics (Hadoop + HBase)
 
-The `/batch` page reads a batch layer that sits next to MongoDB:
+The `/batch` page reads a **batch layer** that sits next to MongoDB. MongoDB
+stays the live database for every other page. Hadoop computes an expensive
+aggregation offline over all reviews, and HBase stores the precomputed result so
+the page can read it by row key.
 
 ```
-MongoDB -> HDFS -> MapReduce -> HBase -> /batch page
+MongoDB -> HDFS -> MapReduce -> HBase -> /batch
 ```
 
-The job computes review activity per business per year (count, stars sum,
-useful sum) plus a global year x stars count. The Next.js app only reads the
-results, server-side, through the HBase REST gateway with plain `fetch`
-(no HBase client library). Review text and user ids are not part of the
-pipeline and are never returned.
-
-- Config: optional `HBASE_REST_URL` (server-only, default
-  `http://127.0.0.1:8085`). If HBase is down, only `/batch` shows an
-  "HBase not running" state; every other page keeps working.
-- APIs: `GET /api/batch/status` (HBase reachability, tables, last
+- **Job:** review activity per business per year (review count, sum of stars,
+  sum of useful votes), plus a global table of review counts per year and star
+  rating.
+- **Export:** a projection of `business_id, stars, useful, date` only. Review
+  text and `user_id` are never read, stored or returned.
+- **MapReduce:** Hadoop Streaming with Python mappers/reducers.
+- **HBase tables:** `business_review_stats` (row key `business_id`, family `y`,
+  columns `c_<year>`, `s_<year>`, `u_<year>`), `global_review_stats` (row key
+  year, family `r`, columns `star_1`..`star_5`) and `pipeline_meta` (row key
+  `latest`). Full design: [`docs/bigdata-hbase-design.md`](docs/bigdata-hbase-design.md).
+- **Web side:** server-side API routes call the HBase REST gateway with plain
+  `fetch` (no HBase client library). Optional `HBASE_REST_URL` (server-only,
+  default `http://127.0.0.1:8085`). If HBase is down, only `/batch` shows an
+  "HBase not running" state and every other page keeps working.
+- **APIs:** `GET /api/batch/status` (HBase reachability, tables, last
   `pipeline_meta`), `GET /api/batch/business/[businessId]` (per-year stats from
   HBase, the same numbers aggregated live from MongoDB, both latencies and a
   comparison), `GET /api/batch/global` (star distribution per year from HBase).
-- Sample runs: when the last pipeline run used `-Limit N`, the comparison shows a
-  note that totals can differ from MongoDB by design.
-- Run the pipeline from the repository root:
-  `powershell bigdata/scripts/run-pipeline.ps1`.
-- Ownership: web side (`lib/batch`, `app/api/batch`, `app/batch`,
-  `components/batch`, `hooks/use-batch-*.ts`) is the project owner's. The
-  `bigdata/` folders belong to the infra, export, MapReduce and HBase owners.
 
-## Status — all milestones complete
+### Prerequisites
+
+Docker Desktop running, MongoDB with the imported Yelp data reachable on the
+host (`MONGODB_URI` and `MONGODB_DB` in `.env.local`, which the exporter reads),
+and `npm ci` done once (the verification script uses the project's `mongodb`
+driver). Run all commands from the repository root in PowerShell.
+
+### Run it
+
+```powershell
+powershell bigdata/scripts/up.ps1                            # start the stack and wait until healthy
+powershell bigdata/scripts/health.ps1                        # PASS/FAIL table of 8 checks
+powershell bigdata/scripts/run-pipeline.ps1 -Limit 100000    # quick sample run
+powershell bigdata/scripts/run-pipeline.ps1                  # full dataset (no -Limit)
+powershell bigdata/hbase/verify-against-mongo.ps1 -Count 20  # compare HBase with MongoDB
+npm run dev                                                  # then open http://localhost:3000/batch
+```
+
+The first `up.ps1` builds the Hadoop image and takes several minutes. Each
+pipeline run truncates and reloads the HBase tables, so a full run replaces an
+earlier sample. `powershell bigdata/scripts/down.ps1` stops the stack and keeps
+the data volumes (`-Volumes` deletes them).
+
+### UIs and ports
+
+| Service | URL / port |
+| --- | --- |
+| HDFS NameNode UI | http://localhost:9870 (RPC 9000) |
+| YARN ResourceManager UI | http://localhost:8088 |
+| HBase Master UI | http://localhost:16010 |
+| HBase REST gateway | http://127.0.0.1:8085 (used by the app via `HBASE_REST_URL`) |
+
+### RAM
+
+Measured idle use is about 2.7 GB for the five containers. A running MapReduce
+job can use up to the 8 GB that YARN is allowed to offer. Docker Desktop needs at
+least 12 GB available; the project was run on a 32 GB machine with the default
+settings. Details are in `bigdata/README.md`.
+
+### Measured results
+
+From a real run on one Windows machine with Docker Desktop (single-node
+Hadoop and HBase). MongoDB held 6,990,280 reviews.
+
+| Run | Export | MapReduce | HBase load | Total |
+| --- | --- | --- | --- | --- |
+| `-Limit 100000` | 8.8 s | 48 s | 30.2 s | 91.8 s |
+| Full dataset | 60.1 s | 66 s | 46.1 s | 177.4 s |
+
+- The full run exported 6,990,276 reviews. Four reviews with `useful = -1` are
+  skipped by the exporter by design. It produced 977,094 business-year rows and
+  loaded 150,346 businesses and 18 years.
+- `verify-against-mongo.ps1 -Count 20`: PASS for 20 of 20 businesses and for the
+  global table (the verifier applies the same `useful >= 0` filter as the exporter).
+- Per-business reads on `/batch`, warm, one machine: HBase REST about 6-43 ms,
+  MongoDB indexed aggregation about 2-11 ms.
+- With `rs-hbase` stopped, all other pages returned 200 and `/batch` showed the
+  "HBase not running" state. It recovered without restarting the app.
+
+### Limitations
+
+- HBase holds the **full** dataset after a run without `-Limit`. After a
+  `-Limit N` run it holds only that sample, and the page notes that totals can
+  differ from MongoDB by design.
+- MongoDB could compute these numbers alone, and at this scale its indexed
+  aggregation was faster than the HBase read (see above). The value of this
+  layer is the batch/serving architecture, the Hadoop ecosystem, and the
+  per-year correctness check against MongoDB.
+- The stack is single-node (HDFS replication 1, standalone HBase). It shows the
+  design, not cluster-scale behavior. HBase runs as the pinned third-party image
+  `harisekhon/hbase:2.1`.
+- Local use only: no authentication on the HBase REST gateway or Hadoop UIs.
+
+### Ownership
+
+Web side (`lib/batch`, `app/api/batch`, `app/batch`, `components/batch`,
+`hooks/use-batch-*.ts`): project owner. `bigdata/` is split by stage:
+`bigdata/docker` and `bigdata/scripts` (infrastructure and orchestrator),
+`bigdata/export` (MongoDB to HDFS), `bigdata/mapreduce` (jobs) and
+`bigdata/hbase` (schema, loader, verification).
+
+## Status: all milestones complete
 
 Every sidebar feature is functional: Overview, Business Explorer,
-Recommendations, Map Explorer, Review Explorer, Market Insights, and the Query
-Performance Lab. The original task briefs live in `team-prompts/`.
+Recommendations, Map, Review Explorer, Market Insights, Query Performance Lab,
+and Batch Analytics. The original task briefs live in `team-prompts/`.
