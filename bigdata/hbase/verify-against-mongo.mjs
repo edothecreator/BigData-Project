@@ -116,7 +116,7 @@ async function sampleBusinessIds(db, collection, size) {
 /** MongoDB: Map(business_id -> Map(year -> { c, s, u })), uses the business_id index. */
 async function mongoBusinessStats(db, ids) {
   const groups = await db.collection("reviews").aggregate([
-    { $match: { business_id: { $in: ids } } },
+    { $match: { business_id: { $in: ids }, useful: { $gte: 0 } } },
     {
       $group: {
         _id: { business: "$business_id", year: { $substrBytes: ["$date", 0, 4] } },
@@ -163,6 +163,8 @@ async function checkGlobalTable(db, meta, fullRun) {
   if (fullRun) {
     const started = performance.now();
     const groups = await db.collection("reviews").aggregate([
+      // Same validity rule as the exporter: reviews with negative useful are skipped by design.
+      { $match: { useful: { $gte: 0 } } },
       { $group: { _id: { year: { $substrBytes: ["$date", 0, 4] }, stars: "$stars" }, count: { $sum: 1 } } },
     ], { allowDiskUse: true, maxTimeMS: 900_000 }).toArray();
     const mongo = new Map();
