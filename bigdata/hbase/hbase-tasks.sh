@@ -78,9 +78,10 @@ bulk_load() {
     fi
 
     log "completebulkload $table"
+    # HBase 2.1 has no 'hbase completebulkload' alias; call the tool class.
     # Region servers may run as another user than docker exec.
     chmod -R a+rwX "$work/hfiles"
-    if ! "$hbase_bin" completebulkload "file://$hfiles" "$table" > "$load_log" 2>&1; then
+    if ! "$hbase_bin" org.apache.hadoop.hbase.tool.LoadIncrementalHFiles "file://$hfiles" "$table" > "$load_log" 2>&1; then
         tail -n 60 "$load_log" >&2
         fail "completebulkload failed for $table (log above)."
     fi
